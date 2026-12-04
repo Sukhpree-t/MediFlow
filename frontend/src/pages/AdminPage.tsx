@@ -10,12 +10,11 @@ export const AdminPage: React.FC = () => {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // If user is not admin, show 403 access denied
-  if (user?.role !== 'ROLE_ADMIN') {
-    return <AccessDenied requiredRole="ROLE_ADMIN" userRole={user?.role} />;
-  }
-
   useEffect(() => {
+    if (user?.role !== 'ROLE_ADMIN') {
+      setIsLoading(false);
+      return;
+    }
     const fetchAdminData = async () => {
       try {
         const [staffRes, metricsRes] = await Promise.all([
@@ -49,7 +48,7 @@ export const AdminPage: React.FC = () => {
           })),
           api.get<Metrics>('/metrics'),
         ]);
-        setStaffList(staffRes.data);
+        setStaffList(Array.isArray(staffRes.data) ? staffRes.data : []);
         setMetrics(metricsRes.data);
       } catch (err) {
         console.error('Failed to load admin data:', err);
@@ -59,7 +58,12 @@ export const AdminPage: React.FC = () => {
     };
 
     fetchAdminData();
-  }, []);
+  }, [user?.role]);
+
+  // If user is not admin, show 403 access denied
+  if (user?.role !== 'ROLE_ADMIN') {
+    return <AccessDenied requiredRole="ROLE_ADMIN" userRole={user?.role} />;
+  }
 
   return (
     <div className="w-full flex flex-col gap-6 p-6">

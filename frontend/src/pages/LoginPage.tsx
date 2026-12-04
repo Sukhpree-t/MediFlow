@@ -1,7 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { UserSession } from '../types';
+
+function getHealthUrl(): string {
+  const apiUrl: string = (import.meta as any).env?.VITE_API_URL || '/api';
+  if (apiUrl.endsWith('/api')) {
+    return apiUrl.slice(0, -4) + '/actuator/health';
+  }
+  return '/actuator/health';
+}
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -10,59 +19,107 @@ export const LoginPage: React.FC = () => {
   const [terminalId, setTerminalId] = useState<string>('ER-DESK-1');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [serverState, setServerState] = useState<'checking' | 'online' | 'waking'>('checking');
+
+  // Pre-warm the Render backend as soon as LoginPage loads
+  useEffect(() => {
+    let cancelled = false;
+    const wakeServer = async () => {
+      const slowTimer = setTimeout(() => {
+        if (!cancelled) setServerState('waking');
+      }, 2500);
+      try {
+        await axios.get(getHealthUrl(), { timeout: 65000 });
+        if (!cancelled) setServerState('online');
+      } catch {
+        if (!cancelled) setServerState('waking');
+      } finally {
+        clearTimeout(slowTimer);
+      }
+    };
+    wakeServer();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Retry helper for Render free-tier cold starts (502/503/504/network timeouts)
+  const postAuthWithRetry = async (url: string, payload: Record<string, any>) => {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await api.post<UserSession>(url, payload, { timeout: 60000 });
+        setServerState('online');
+        return res;
+      } catch (err: any) {
+        const status = err.response?.status;
+        const isTransient = !status || status === 502 || status === 503 || status === 504 || err.code === 'ECONNABORTED';
+        if (!isTransient || attempt === maxAttempts) {
+          throw err;
+        }
+        setServerState('waking');
+        setStatusNotice(
+          `Waking up clinical cloud server (Render cold start takes ~30s)... Retrying (${attempt}/${maxAttempts - 1})`
+        );
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    throw new Error('Authentication failed after retries');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setErrorMessage(null);
+    setStatusNotice(null);
 
     try {
-      const res = await api.post<UserSession>('/auth/login', {
-        email,
+      const res = await postAuthWithRetry('/auth/login', {
+        email: email.trim().toLowerCase(),
         password,
         terminalId,
       });
       login(res.data);
     } catch (err: any) {
-      setErrorMessage(
-        err.response?.data?.message || 'Invalid institutional credentials. Please try again.'
-      );
+      const status = err.response?.status;
+      if (!status || status >= 500) {
+        setErrorMessage(
+          'Clinical server is still starting up on Render. Please wait a few seconds and click Sign In again.'
+        );
+      } else {
+        setErrorMessage(
+          err.response?.data?.message || 'Invalid institutional credentials. Please try again.'
+        );
+      }
     } finally {
       setIsLoading(false);
+      setStatusNotice(null);
     }
   };
 
   const handleDemoLogin = async (role: string, defaultEmail: string, term: string) => {
     setIsLoading(true);
     setErrorMessage(null);
+    setStatusNotice(null);
     setEmail(defaultEmail);
     setTerminalId(term);
 
     try {
-      const res = await api.post<UserSession>('/auth/demo-login', {
+      const res = await postAuthWithRetry('/auth/demo-login', {
         role,
         terminalId: term,
       });
       login(res.data);
     } catch (err: any) {
-      // Graceful offline/cloud fallback for instant persona evaluation on Vercel
-      const roleMap: Record<string, { role: any; name: string; empId: string }> = {
-        COORDINATOR: { role: 'ROLE_ER_COORDINATOR', name: 'Dr. Arjun Mehta', empId: 'EMP-ER-001' },
-        NURSE: { role: 'ROLE_WARD_NURSE', name: 'Nurse Simran Kaur', empId: 'EMP-RN-042' },
-        ADMIN: { role: 'ROLE_ADMIN', name: 'Dr. Kavita Nair', empId: 'EMP-ADM-009' },
-      };
-      const persona = roleMap[role] || roleMap.COORDINATOR;
-      login({
-        token: 'demo-jwt-token-' + role.toLowerCase(),
-        role: persona.role,
-        fullName: persona.name,
-        employeeId: persona.empId,
-        terminalId: term,
-        expiresInMs: 86400000,
-      });
+      setErrorMessage(
+        err.response?.data?.message ||
+          'Unable to reach clinical backend server right now. Please wait 15 seconds for server wake-up and try again.'
+      );
     } finally {
       setIsLoading(false);
+      setStatusNotice(null);
     }
   };
 
@@ -101,10 +158,11 @@ export const LoginPage: React.FC = () => {
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
+                disabled={isLoading}
                 onClick={() =>
                   handleDemoLogin('COORDINATOR', 'arjun.mehta@mediflow.org', 'ER-DESK-1')
                 }
-                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-blue-50 hover:border-primary transition-all text-left flex flex-col gap-0.5 shadow-2xs"
+                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-blue-50 hover:border-primary transition-all text-left flex flex-col gap-0.5 shadow-2xs disabled:opacity-60"
               >
                 <span className="text-xs font-bold text-slate-900 leading-tight">Dr. Mehta</span>
                 <span className="text-[10px] text-blue-700 font-medium">ER Coordinator</span>
@@ -113,10 +171,11 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="button"
+                disabled={isLoading}
                 onClick={() =>
                   handleDemoLogin('NURSE', 'simran.kaur@mediflow.org', 'ICU-STATION-A')
                 }
-                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-emerald-50 hover:border-emerald-500 transition-all text-left flex flex-col gap-0.5 shadow-2xs"
+                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-emerald-50 hover:border-emerald-500 transition-all text-left flex flex-col gap-0.5 shadow-2xs disabled:opacity-60"
               >
                 <span className="text-xs font-bold text-slate-900 leading-tight">Nurse Simran</span>
                 <span className="text-[10px] text-emerald-700 font-medium">Ward Nurse</span>
@@ -125,10 +184,11 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="button"
+                disabled={isLoading}
                 onClick={() =>
                   handleDemoLogin('ADMIN', 'kavita.nair@mediflow.org', 'ADMIN-TERM-01')
                 }
-                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-purple-50 hover:border-purple-500 transition-all text-left flex flex-col gap-0.5 shadow-2xs"
+                className="p-2.5 rounded-xl border border-border-subtle bg-slate-50 hover:bg-purple-50 hover:border-purple-500 transition-all text-left flex flex-col gap-0.5 shadow-2xs disabled:opacity-60"
               >
                 <span className="text-xs font-bold text-slate-900 leading-tight">Dr. Nair</span>
                 <span className="text-[10px] text-purple-700 font-medium">Administrator</span>
@@ -139,6 +199,16 @@ export const LoginPage: React.FC = () => {
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {/* Cold start / Status Notice */}
+            {statusNotice && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+                <span className="w-4 h-4 border-2 border-amber-400 border-t-amber-700 rounded-full animate-spin shrink-0 mt-0.5" />
+                <div>
+                  <strong className="font-semibold">Cloud Wake-Up:</strong> {statusNotice}
+                </div>
+              </div>
+            )}
+
             {/* Error Banner */}
             {errorMessage && (
               <div className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
@@ -228,7 +298,7 @@ export const LoginPage: React.FC = () => {
               {isLoading ? (
                 <>
                   <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Verifying Credentials...</span>
+                  <span>{serverState === 'waking' ? 'Waking Server & Signing In...' : 'Verifying Credentials...'}</span>
                 </>
               ) : (
                 <>
@@ -243,10 +313,22 @@ export const LoginPage: React.FC = () => {
         {/* Live Ward Occupancy Snapshot Below Card */}
         <div className="p-4 bg-white rounded-2xl border border-border-subtle shadow-xs flex items-center justify-around text-center text-xs">
           <div className="flex flex-col">
-            <span className="text-slate-500 font-medium">Database Node</span>
+            <span className="text-slate-500 font-medium">Cloud API</span>
             <span className="font-mono font-bold text-slate-800 flex items-center gap-1 justify-center mt-0.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              Supabase 5432
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  serverState === 'online'
+                    ? 'bg-emerald-500'
+                    : serverState === 'waking'
+                    ? 'bg-amber-500 animate-ping'
+                    : 'bg-blue-500 animate-pulse'
+                }`}
+              />
+              {serverState === 'online'
+                ? 'Render Online'
+                : serverState === 'waking'
+                ? 'Waking Server...'
+                : 'Connecting...'}
             </span>
           </div>
           <div className="h-8 w-px bg-slate-200" />

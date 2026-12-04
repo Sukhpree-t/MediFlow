@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,6 +71,16 @@ public class BedService {
         bed.setStatus(updateDTO.status());
         Bed saved = bedRepository.saveAndFlush(bed);
         Long newVersion = saved.getVersion();
+
+        // Ensure no orphaned active admissions remain if a bed is manually transitioned to AVAILABLE or CLEANING
+        if (updateDTO.status() == BedStatus.AVAILABLE || updateDTO.status() == BedStatus.CLEANING) {
+            List<Admission> openAdmissions = admissionRepository.findAllActiveByBedId(saved.getId());
+            if (!openAdmissions.isEmpty()) {
+                OffsetDateTime now = OffsetDateTime.now();
+                openAdmissions.forEach(a -> a.setDischargedAt(now));
+                admissionRepository.saveAll(openAdmissions);
+            }
+        }
 
         long latency = System.currentTimeMillis() - startTime;
         String versionTransition = "v" + oldVersion + "→v" + newVersion;

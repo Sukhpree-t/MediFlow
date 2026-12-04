@@ -69,7 +69,7 @@ public class AdmissionService {
         Patient patient = patientRepository.findById(request.patientId())
                 .orElseThrow(() -> new ResourceNotFoundException("Patient not found with id: " + request.patientId()));
 
-        StaffUser staffUser = staffUserRepository.findByEmail(staffEmail)
+        StaffUser staffUser = staffUserRepository.findByEmailIgnoreCase(staffEmail)
                 .orElseGet(() -> staffUserRepository.findAll().stream().findFirst()
                         .orElseThrow(() -> new ResourceNotFoundException("No staff user found")));
 
@@ -133,7 +133,7 @@ public class AdmissionService {
         Admission activeAdmission = admissionRepository.findActiveByBedId(bedId)
                 .orElseThrow(() -> new ResourceNotFoundException("No active admission for bed: " + bed.getBedCode()));
 
-        StaffUser staffUser = staffUserRepository.findByEmail(staffEmail)
+        StaffUser staffUser = staffUserRepository.findByEmailIgnoreCase(staffEmail)
                 .orElseGet(() -> staffUserRepository.findAll().stream().findFirst()
                         .orElseThrow(() -> new ResourceNotFoundException("No staff user found")));
 

@@ -34,15 +34,16 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponseDTO> login(@Valid @RequestBody LoginRequestDTO request) {
+        String normalizedEmail = request.email().trim().toLowerCase();
         Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.email(), request.password())
+                new UsernamePasswordAuthenticationToken(normalizedEmail, request.password())
         );
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
         String jwt = jwtTokenProvider.generateToken(authentication);
 
-        StaffUser staff = staffUserRepository.findByEmail(request.email())
-                .orElseThrow(() -> new UsernameNotFoundException("Staff user not found: " + request.email()));
+        StaffUser staff = staffUserRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new UsernameNotFoundException("Staff user not found: " + normalizedEmail));
 
         String terminal = request.terminalId() != null && !request.terminalId().isBlank()
                 ? request.terminalId()

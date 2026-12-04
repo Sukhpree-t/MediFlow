@@ -24,8 +24,9 @@ public class MediFlowUserDetailsService implements UserDetailsService {
     @Override
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        StaffUser staff = staffUserRepository.findByEmail(email)
-                .orElseThrow(() -> new UsernameNotFoundException("No staff found with email: " + email));
+        String normalizedEmail = email != null ? email.trim() : "";
+        StaffUser staff = staffUserRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> new UsernameNotFoundException("No staff found with email: " + normalizedEmail));
 
         return User.builder()
                 .username(staff.getEmail())

@@ -2,6 +2,7 @@ import axios from 'axios';
 
 const api = axios.create({
   baseURL: (import.meta as any).env?.VITE_API_URL || '/api',
+  timeout: 45000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -29,7 +30,8 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
-    if (error.response?.status === 401) {
+    const reqUrl: string = error.config?.url || '';
+    if (error.response?.status === 401 && !reqUrl.includes('/auth/')) {
       sessionStorage.removeItem('mediflow_jwt');
       sessionStorage.removeItem('mediflow_user');
       if (window.location.pathname !== '/login') {

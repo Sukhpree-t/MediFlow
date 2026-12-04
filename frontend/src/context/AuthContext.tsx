@@ -11,11 +11,25 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserSession | null>(() => {
+function loadSavedSession(): UserSession | null {
+  try {
     const saved = sessionStorage.getItem('mediflow_user');
-    return saved ? JSON.parse(saved) : null;
-  });
+    const token = sessionStorage.getItem('mediflow_jwt');
+    if (!saved || !token || token.startsWith('demo-jwt-token-')) {
+      sessionStorage.removeItem('mediflow_user');
+      sessionStorage.removeItem('mediflow_jwt');
+      return null;
+    }
+    return JSON.parse(saved) as UserSession;
+  } catch {
+    sessionStorage.removeItem('mediflow_user');
+    sessionStorage.removeItem('mediflow_jwt');
+    return null;
+  }
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<UserSession | null>(loadSavedSession);
 
   const login = (session: UserSession) => {
     sessionStorage.setItem('mediflow_jwt', session.token);
