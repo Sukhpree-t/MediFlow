@@ -30,4 +30,10 @@ public class TriageController {
         PatientDTO patient = triageService.createTriageIntake(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(patient);
     }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> removeTriagePatient(@PathVariable Long id) {
+        triageService.removeTriagePatient(id);
+        return ResponseEntity.noContent().build();
+    }
 }

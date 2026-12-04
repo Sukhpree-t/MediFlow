@@ -24,4 +24,8 @@ public interface AdmissionRepository extends JpaRepository<Admission, Long> {
     default Optional<Admission> findActiveByPatientId(Long patientId) {
         return findAllActiveByPatientId(patientId).stream().findFirst();
     }
+
+    boolean existsByPatientId(Long patientId);
+
+    boolean existsByAdmittedByStaffId(Long admittedByStaffId);
 }

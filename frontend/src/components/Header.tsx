@@ -2,8 +2,11 @@ import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Link } from 'react-router-dom';
 
+import { WsConnectionStatus } from '../hooks/useWebSocket';
+
 interface HeaderProps {
   isConnected: boolean;
+  connectionStatus?: WsConnectionStatus;
   latency?: number;
   title?: string;
   subtitle?: string;
@@ -18,6 +21,7 @@ const TERMINAL_OPTIONS = [
 
 export const Header: React.FC<HeaderProps> = ({
   isConnected,
+  connectionStatus = isConnected ? 'connected' : 'disconnected',
   latency = 38,
   title = 'MediFlow Clinical Hub',
   subtitle = 'Real-time Hospital Bed Allocation & Triage',
@@ -39,21 +43,35 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Sub-100ms STOMP WebSocket Sync Indicator */}
         <div
           className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-mono font-medium shadow-2xs transition-colors ${
-            isConnected
+            connectionStatus === 'connected'
               ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : connectionStatus === 'connecting'
+              ? 'bg-blue-50 text-blue-800 border-blue-200'
               : 'bg-red-50 text-red-800 border-red-200 animate-pulse'
           }`}
         >
           <span
             className={`w-2 h-2 rounded-full ${
-              isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'
+              connectionStatus === 'connected'
+                ? 'bg-emerald-500 animate-pulse'
+                : connectionStatus === 'connecting'
+                ? 'bg-blue-500 animate-ping'
+                : 'bg-red-500'
             }`}
           />
           <span className="hidden sm:inline">
-            {isConnected ? 'STOMP Live' : 'Reconnecting...'}
+            {connectionStatus === 'connected'
+              ? 'STOMP Live'
+              : connectionStatus === 'connecting'
+              ? 'Syncing...'
+              : 'Reconnecting...'}
           </span>
           <span className="font-bold border-l pl-2 border-emerald-200/60">
-            {isConnected ? `${latency}ms` : 'Offline'}
+            {connectionStatus === 'connected'
+              ? `${latency}ms`
+              : connectionStatus === 'connecting'
+              ? 'WSS'
+              : 'Offline'}
           </span>
         </div>
 

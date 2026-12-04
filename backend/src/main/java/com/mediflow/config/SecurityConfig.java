@@ -64,6 +64,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/beds/**").hasAnyAuthority(
                                 "ROLE_ER_COORDINATOR", "ROLE_WARD_NURSE", "ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/triage").authenticated()
+                        .requestMatchers(HttpMethod.DELETE, "/api/triage/**").hasAnyAuthority(
+                                "ROLE_ER_COORDINATOR", "ROLE_WARD_NURSE", "ROLE_ADMIN")
+                        .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/admissions").hasAnyAuthority(
                                 "ROLE_ER_COORDINATOR", "ROLE_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/admissions/*/discharge").hasAnyAuthority(

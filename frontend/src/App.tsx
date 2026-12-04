@@ -67,7 +67,7 @@ const AppLayout: React.FC = () => {
   const [liveLogs, setLiveLogs] = useState<AuditLog[]>([]);
 
   // Real-time WebSocket hook receiving server STOMP broadcasts
-  const { isConnected, latency, reconnect } = useWebSocket({
+  const { isConnected, connectionStatus, latency, reconnect } = useWebSocket({
     onBedUpdate: (updatedBed) => {
       setBeds((prev) => {
         const exists = prev.some((b) => b.id === updatedBed.id);
@@ -131,14 +131,20 @@ const AppLayout: React.FC = () => {
 
       {/* Main Content Area offset by sidebar */}
       <div className="flex-1 ml-64 flex flex-col min-w-0">
-        {/* Connection Lost Banner */}
-        {!isConnected && <ConnectionLostBanner onReconnect={reconnect} />}
-
         {/* Top Header */}
-        <Header isConnected={isConnected} latency={latency} title={title} subtitle={subtitle} />
+        <Header
+          isConnected={isConnected}
+          connectionStatus={connectionStatus}
+          latency={latency}
+          title={title}
+          subtitle={subtitle}
+        />
 
         {/* Page Views with top margin for fixed header */}
-        <main className="flex-1 pt-16 bg-canvas">
+        <main className="flex-1 pt-16 bg-canvas flex flex-col">
+          {/* Connection Lost Banner positioned cleanly below the fixed header */}
+          {connectionStatus === 'disconnected' && <ConnectionLostBanner onReconnect={reconnect} />}
+
           <Routes>
             <Route path="/" element={<LiveWardPage beds={beds} setBeds={setBeds} />} />
             <Route path="/triage" element={<ErTriagePage />} />

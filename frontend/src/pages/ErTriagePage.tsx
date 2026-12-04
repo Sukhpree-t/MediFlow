@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Patient, WardType, Gender } from '../types';
 import api from '../api/client';
 import { AcuityBadge } from '../components/StatusBadge';
-import { useNavigate } from 'react-router-dom';
+import { AllocateBedForPatientModal } from '../components/AllocateBedForPatientModal';
 
 const DEFAULT_TRIAGE_QUEUE: Patient[] = [
   { id: 1, patientCode: 'ER-2041', fullName: 'Eleanor Vance', age: 54, gender: 'F', chiefComplaint: 'Severe chest pain radiating to left arm', vitalsSummary: 'BP: 148/92, HR: 102, SpO2: 95%', acuityLevel: 1, recommendedWard: 'ICU', status: 'WAITING', arrivalTime: new Date().toISOString() },
@@ -12,12 +12,15 @@ const DEFAULT_TRIAGE_QUEUE: Patient[] = [
 ];
 
 export const ErTriagePage: React.FC = () => {
-  const navigate = useNavigate();
   const [patients, setPatients] = useState<Patient[]>(DEFAULT_TRIAGE_QUEUE);
   const [selectedAcuity, setSelectedAcuity] = useState<number | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [allocatePatient, setAllocatePatient] = useState<Patient | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
+  const [removingId, setRemovingId] = useState<number | null>(null);
+  const [bannerNotice, setBannerNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // New patient intake form state
   const [fullName, setFullName] = useState<string>('');
@@ -61,28 +64,36 @@ export const ErTriagePage: React.FC = () => {
       setFullName('');
       setChiefComplaint('');
       setIsFormOpen(false);
+      setBannerNotice({ type: 'success', text: 'New emergency triage patient registered into live queue.' });
       fetchTriagePatients();
     } catch (err: any) {
-      // Local optimistic addition if backend offline
-      const newPatient: Patient = {
-        id: Date.now(),
-        patientCode: `ER-${Math.floor(1000 + Math.random() * 9000)}`,
-        fullName,
-        age: Number(age),
-        gender,
-        chiefComplaint,
-        vitalsSummary,
-        acuityLevel: Number(acuityLevel),
-        recommendedWard,
-        status: 'WAITING',
-        arrivalTime: new Date().toISOString(),
-      };
-      setPatients((prev) => [newPatient, ...(Array.isArray(prev) ? prev : [])]);
-      setFullName('');
-      setChiefComplaint('');
-      setIsFormOpen(false);
+      setBannerNotice({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to register triage patient.',
+      });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleRemovePatient = async (patient: Patient) => {
+    setRemovingId(patient.id);
+    setBannerNotice(null);
+    try {
+      await api.delete(`/triage/${patient.id}`);
+      setPatients((prev) => prev.filter((p) => p.id !== patient.id));
+      setConfirmRemoveId(null);
+      setBannerNotice({
+        type: 'success',
+        text: `Removed ${patient.fullName} (${patient.patientCode}) from ER triage queue.`,
+      });
+    } catch (err: any) {
+      setBannerNotice({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to remove patient from triage queue.',
+      });
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -90,7 +101,6 @@ export const ErTriagePage: React.FC = () => {
     return Array.isArray(patients) ? patients : DEFAULT_TRIAGE_QUEUE;
   }, [patients]);
 
-  // Filter queue
   const waitingList = useMemo(() => {
     return safePatients.filter((p) => p.status === 'WAITING');
   }, [safePatients]);
@@ -107,7 +117,6 @@ export const ErTriagePage: React.FC = () => {
     });
   }, [waitingList, selectedAcuity, searchQuery]);
 
-  // Acuity Breakdown
   const level1Count = waitingList.filter((p) => p.acuityLevel === 1).length;
   const level2Count = waitingList.filter((p) => p.acuityLevel === 2).length;
   const level3Count = waitingList.filter((p) => p.acuityLevel === 3).length;
@@ -140,9 +149,32 @@ export const ErTriagePage: React.FC = () => {
         </button>
       </div>
 
+      {/* Feedback Notice Banner */}
+      {bannerNotice && (
+        <div
+          className={`px-4 py-3 rounded-xl border text-xs flex items-center justify-between ${
+            bannerNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <span className="material-symbols-outlined text-[18px]">
+              {bannerNotice.type === 'success' ? 'check_circle' : 'error'}
+            </span>
+            <span>{bannerNotice.text}</span>
+          </div>
+          <button
+            onClick={() => setBannerNotice(null)}
+            className="text-current opacity-70 hover:opacity-100"
+          >
+            <span className="material-symbols-outlined text-[16px]">close</span>
+          </button>
+        </div>
+      )}
+
       {/* Acuity Level Metric Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {/* Level 1 */}
         <div
           onClick={() => setSelectedAcuity(selectedAcuity === 1 ? 'ALL' : 1)}
           className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-xs ${
@@ -161,7 +193,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Level 2 */}
         <div
           onClick={() => setSelectedAcuity(selectedAcuity === 2 ? 'ALL' : 2)}
           className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-xs ${
@@ -180,7 +211,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Level 3 */}
         <div
           onClick={() => setSelectedAcuity(selectedAcuity === 3 ? 'ALL' : 3)}
           className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-xs ${
@@ -199,7 +229,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Level 4 */}
         <div
           onClick={() => setSelectedAcuity(selectedAcuity === 4 ? 'ALL' : 4)}
           className={`p-4 rounded-2xl border cursor-pointer transition-all shadow-xs ${
@@ -240,7 +269,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
 
           <form onSubmit={handleCreatePatient} className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            {/* Full Name */}
             <div className="flex flex-col gap-1">
               <label className="font-bold text-slate-700 uppercase">Patient Full Name *</label>
               <input
@@ -253,7 +281,6 @@ export const ErTriagePage: React.FC = () => {
               />
             </div>
 
-            {/* Age & Gender */}
             <div className="grid grid-cols-2 gap-2">
               <div className="flex flex-col gap-1">
                 <label className="font-bold text-slate-700 uppercase">Age *</label>
@@ -281,7 +308,6 @@ export const ErTriagePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Acuity Level */}
             <div className="flex flex-col gap-1">
               <label className="font-bold text-slate-700 uppercase">Acuity Level (ESI) *</label>
               <select
@@ -296,7 +322,6 @@ export const ErTriagePage: React.FC = () => {
               </select>
             </div>
 
-            {/* Chief Complaint */}
             <div className="md:col-span-2 flex flex-col gap-1">
               <label className="font-bold text-slate-700 uppercase">Chief Complaint / Symptoms *</label>
               <input
@@ -309,7 +334,6 @@ export const ErTriagePage: React.FC = () => {
               />
             </div>
 
-            {/* Recommended Ward */}
             <div className="flex flex-col gap-1">
               <label className="font-bold text-slate-700 uppercase">Target Ward</label>
               <select
@@ -323,7 +347,6 @@ export const ErTriagePage: React.FC = () => {
               </select>
             </div>
 
-            {/* Vitals Summary */}
             <div className="md:col-span-3 flex flex-col gap-1">
               <label className="font-bold text-slate-700 uppercase">Vitals Telemetry Summary</label>
               <input
@@ -335,7 +358,6 @@ export const ErTriagePage: React.FC = () => {
               />
             </div>
 
-            {/* Submit */}
             <div className="md:col-span-3 flex justify-end gap-2 pt-2 border-t border-border-subtle">
               <button
                 type="button"
@@ -358,7 +380,6 @@ export const ErTriagePage: React.FC = () => {
 
       {/* Prioritized Waiting Queue Table */}
       <div className="bg-white rounded-2xl border border-border-subtle shadow-xs overflow-hidden flex flex-col">
-        {/* Table Controls */}
         <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h3 className="font-headline font-bold text-base text-slate-900">
@@ -370,7 +391,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Search */}
             <div className="relative flex items-center min-w-[200px]">
               <span className="material-symbols-outlined absolute left-2.5 text-slate-400 text-[18px]">
                 search
@@ -386,7 +406,6 @@ export const ErTriagePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -397,7 +416,7 @@ export const ErTriagePage: React.FC = () => {
                 <th className="py-3 px-4">Chief Complaint</th>
                 <th className="py-3 px-4">Vitals Telemetry</th>
                 <th className="py-3 px-3">Target Ward</th>
-                <th className="py-3 px-4 text-right">Action</th>
+                <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -438,13 +457,43 @@ export const ErTriagePage: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => navigate('/')}
-                        className="px-3 py-1.5 rounded-lg bg-primary hover:bg-blue-700 text-white font-semibold text-xs transition-colors shadow-2xs inline-flex items-center gap-1"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">bed</span>
-                        <span>Allocate Bed</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => setAllocatePatient(patient)}
+                          className="px-3 py-1.5 rounded-lg bg-primary hover:bg-blue-700 text-white font-semibold text-xs transition-colors shadow-2xs inline-flex items-center gap-1"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">bed</span>
+                          <span>Allocate Bed</span>
+                        </button>
+
+                        {confirmRemoveId === patient.id ? (
+                          <div className="inline-flex items-center gap-1 bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                            <button
+                              onClick={() => handleRemovePatient(patient)}
+                              disabled={removingId === patient.id}
+                              className="text-[11px] font-bold text-red-700 hover:underline disabled:opacity-50"
+                            >
+                              {removingId === patient.id ? 'Removing...' : 'Confirm'}
+                            </button>
+                            <span className="text-slate-300">|</span>
+                            <button
+                              onClick={() => setConfirmRemoveId(null)}
+                              className="text-[11px] font-medium text-slate-600 hover:underline"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmRemoveId(patient.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-xs transition-colors inline-flex items-center gap-1"
+                            title="Remove patient from triage queue"
+                          >
+                            <span className="material-symbols-outlined text-[15px]">delete</span>
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -453,6 +502,21 @@ export const ErTriagePage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Direct Bed Allocation Modal on ER Triage Page */}
+      {allocatePatient && (
+        <AllocateBedForPatientModal
+          patient={allocatePatient}
+          onClose={() => setAllocatePatient(null)}
+          onSuccess={() => {
+            setBannerNotice({
+              type: 'success',
+              text: `${allocatePatient.fullName} successfully allocated to a bed.`,
+            });
+            fetchTriagePatients();
+          }}
+        />
+      )}
     </div>
   );
 };

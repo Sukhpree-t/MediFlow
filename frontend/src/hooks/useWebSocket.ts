@@ -3,29 +3,35 @@ import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
 import { Bed, AuditLog } from '../types';
 
+export type WsConnectionStatus = 'connecting' | 'connected' | 'disconnected';
+
 interface UseWebSocketOptions {
   onBedUpdate?: (bed: Bed) => void;
   onAuditLog?: (log: AuditLog) => void;
+  onReconnected?: () => void;
 }
 
-export const useWebSocket = ({ onBedUpdate, onAuditLog }: UseWebSocketOptions = {}) => {
-  const [isConnected, setIsConnected] = useState<boolean>(false);
+export const useWebSocket = ({ onBedUpdate, onAuditLog, onReconnected }: UseWebSocketOptions = {}) => {
+  const [status, setStatus] = useState<WsConnectionStatus>('connecting');
   const [latency, setLatency] = useState<number>(38);
   const clientRef = useRef<Client | null>(null);
+  const hasDisconnectedRef = useRef<boolean>(false);
 
   const onBedUpdateRef = useRef(onBedUpdate);
   const onAuditLogRef = useRef(onAuditLog);
+  const onReconnectedRef = useRef(onReconnected);
 
   useEffect(() => {
     onBedUpdateRef.current = onBedUpdate;
     onAuditLogRef.current = onAuditLog;
-  }, [onBedUpdate, onAuditLog]);
+    onReconnectedRef.current = onReconnected;
+  }, [onBedUpdate, onAuditLog, onReconnected]);
 
   const connect = useCallback(() => {
     if (clientRef.current && clientRef.current.active) {
       try {
         clientRef.current.deactivate();
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
@@ -33,16 +39,28 @@ export const useWebSocket = ({ onBedUpdate, onAuditLog }: UseWebSocketOptions = 
     const isVercel = typeof window !== 'undefined' && window.location.hostname.includes('vercel.app');
     const customWs = (import.meta as any).env?.VITE_WS_URL;
 
-    // If hosted on Vercel without an external cloud WebSocket tunnel configured, skip local polling
     if (isVercel && !customWs) {
-      setIsConnected(false);
+      setStatus('disconnected');
       return;
     }
+
+    setStatus((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
 
     const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
     const wsUrl =
       customWs ||
       (isHttps ? '/ws' : window.location.port === '5173' ? '/ws' : 'http://localhost:8080/ws');
+
+    // Only surface ConnectionLostBanner if initial handshake takes longer than 8s
+    const graceTimer = setTimeout(() => {
+      setStatus((prev) => {
+        if (prev === 'connecting') {
+          hasDisconnectedRef.current = true;
+          return 'disconnected';
+        }
+        return prev;
+      });
+    }, 8000);
 
     try {
       const socket = new SockJS(wsUrl, null, {
@@ -55,51 +73,59 @@ export const useWebSocket = ({ onBedUpdate, onAuditLog }: UseWebSocketOptions = 
         heartbeatIncoming: 4000,
         heartbeatOutgoing: 4000,
         onConnect: () => {
-          setIsConnected(true);
-          // Subscribe to beds topic
+          clearTimeout(graceTimer);
+          setStatus('connected');
+          if (hasDisconnectedRef.current) {
+            hasDisconnectedRef.current = false;
+            onReconnectedRef.current?.();
+          }
+
           client.subscribe('/topic/beds', (message) => {
             try {
               const bed: Bed = JSON.parse(message.body);
-              if (onBedUpdateRef.current) {
-                onBedUpdateRef.current(bed);
-              }
+              onBedUpdateRef.current?.(bed);
             } catch (e) {
               console.error('Error parsing bed message:', e);
             }
           });
 
-          // Subscribe to audit topic
           client.subscribe('/topic/audit', (message) => {
             try {
               const audit: AuditLog = JSON.parse(message.body);
               if (audit.latencyMs) {
                 setLatency(audit.latencyMs);
               }
-              if (onAuditLogRef.current) {
-                onAuditLogRef.current(audit);
-              }
+              onAuditLogRef.current?.(audit);
             } catch (e) {
               console.error('Error parsing audit message:', e);
             }
           });
         },
         onDisconnect: () => {
-          setIsConnected(false);
+          clearTimeout(graceTimer);
+          hasDisconnectedRef.current = true;
+          setStatus('disconnected');
         },
         onStompError: (frame) => {
+          clearTimeout(graceTimer);
           console.warn('Broker error: ' + (frame.headers ? frame.headers['message'] : 'unknown'));
-          setIsConnected(false);
+          hasDisconnectedRef.current = true;
+          setStatus('disconnected');
         },
         onWebSocketClose: () => {
-          setIsConnected(false);
+          clearTimeout(graceTimer);
+          hasDisconnectedRef.current = true;
+          setStatus('disconnected');
         },
       });
 
       client.activate();
       clientRef.current = client;
     } catch (err) {
-      console.warn('WebSocket connection not initialized (insecure or unavailable):', err);
-      setIsConnected(false);
+      clearTimeout(graceTimer);
+      console.warn('WebSocket connection not initialized:', err);
+      hasDisconnectedRef.current = true;
+      setStatus('disconnected');
     }
   }, []);
 
@@ -109,7 +135,7 @@ export const useWebSocket = ({ onBedUpdate, onAuditLog }: UseWebSocketOptions = 
       if (clientRef.current && clientRef.current.active) {
         try {
           clientRef.current.deactivate();
-        } catch (e) {
+        } catch {
           // ignore
         }
       }
@@ -120,5 +146,10 @@ export const useWebSocket = ({ onBedUpdate, onAuditLog }: UseWebSocketOptions = 
     connect();
   }, [connect]);
 
-  return { isConnected, latency, reconnect };
+  return {
+    isConnected: status === 'connected',
+    connectionStatus: status,
+    latency,
+    reconnect,
+  };
 };
